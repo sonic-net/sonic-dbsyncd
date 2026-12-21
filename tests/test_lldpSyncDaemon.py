@@ -335,3 +335,53 @@ class TestLldpSyncDaemon(TestCase):
             self.assertEqual(len(chassis_deletes), 0)
             self.assertEqual(written_chassis, initial_cache)
             self.assertEqual(self.daemon.chassis_cache, initial_cache)
+
+    def test_interface_repopulates_missing_db_entry_when_only_time_mark_changes(self):
+        """
+        Test that a flushed LLDP_ENTRY_TABLE key is fully repopulated via hmset
+        even when only lldp_rem_time_mark changed against the in-memory cache.
+        """
+        mgmt_doc = json.loads(json.dumps(self._json_short))
+        parsed_initial = self.daemon.parse_update(mgmt_doc)
+        self.daemon.sync(parsed_initial)
+
+        table_key = TABLE_PREFIX + 'eth0'
+        self.daemon.db_connector.delete(self.daemon.db_connector.APPL_DB, table_key)
+        self.assertFalse(self.daemon.db_connector.exists(self.daemon.db_connector.APPL_DB, table_key))
+
+        mgmt_doc_next = json.loads(json.dumps(self._json_short))
+        mgmt_doc_next['lldp']['interface']['eth0']['age'] = '0 day, 20:51:55'
+        parsed_next = self.daemon.parse_update(mgmt_doc_next)
+        expected_eth0 = parsed_next['eth0'].copy()
+
+        self.daemon.sync(parsed_next)
+
+        self.assertEqual(
+            self.daemon.db_connector.get_all(self.daemon.db_connector.APPL_DB, table_key),
+            expected_eth0
+        )
+
+    def test_interface_repopulates_missing_db_entry_when_unchanged(self):
+        """
+        Test that an unchanged interface entry is restored when missing from APPL_DB
+        and skipped on subsequent unchanged syncs once present.
+        """
+        parsed_initial = self.daemon.parse_update(json.loads(json.dumps(self._json_short)))
+        expected_eth0 = parsed_initial['eth0'].copy()
+        self.daemon.sync(parsed_initial)
+
+        table_key = TABLE_PREFIX + 'eth0'
+        self.daemon.db_connector.delete(self.daemon.db_connector.APPL_DB, table_key)
+
+        parsed_same = self.daemon.parse_update(json.loads(json.dumps(self._json_short)))
+        self.daemon.sync(parsed_same)
+
+        self.assertEqual(
+            self.daemon.db_connector.get_all(self.daemon.db_connector.APPL_DB, table_key),
+            expected_eth0
+        )
+
+        parsed_same_again = self.daemon.parse_update(json.loads(json.dumps(self._json_short)))
+        with mock.patch.object(self.daemon.db_connector, 'hmset') as mock_hmset:
+            self.daemon.sync(parsed_same_again)
+            self.assertEqual(mock_hmset.call_count, 0)
