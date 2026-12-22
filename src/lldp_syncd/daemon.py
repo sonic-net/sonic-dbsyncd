@@ -404,13 +404,12 @@ class LldpSyncDaemon(SonicSyncDaemon):
                     logger.warning("Ignoring interface '{}'".format(interface))
                     continue
                 table_key = ':'.join([LldpSyncDaemon.LLDP_ENTRY_TABLE, interface])
-                if self.db_connector.exists(self.db_connector.APPL_DB, table_key):
-                    self.db_connector.delete(self.db_connector.APPL_DB, table_key)
+                self.db_connector.delete(self.db_connector.APPL_DB, table_key)
                 self.db_connector.hmset(self.db_connector.APPL_DB, table_key, parsed_update[interface])
                 logger.info("Force repopulate the changed interface {} : {}".format(interface, parsed_update[interface]))
         else:
             # If only lldp_rem_time_mark changed, rewrite the full entry in place so that a flushed or
-            # partial entry is restored; otherwise delete (when present) and repopulate all fields.
+            # partial entry is restored; otherwise delete and repopulate all fields.
             for interface in changed:
                 if re.match(SONIC_ETHERNET_RE_PATTERN, interface) is None:
                     logger.warning("Ignoring interface '{}'".format(interface))
@@ -420,8 +419,7 @@ class LldpSyncDaemon(SonicSyncDaemon):
                     self.db_connector.hmset(self.db_connector.APPL_DB, table_key, parsed_update[interface])
                     logger.debug("Sync'd interface {} with new lldp_rem_time_mark: {}".format(interface, parsed_update[interface]['lldp_rem_time_mark']))
                 else:
-                    if self.db_connector.exists(self.db_connector.APPL_DB, table_key):
-                        self.db_connector.delete(self.db_connector.APPL_DB, table_key)
+                    self.db_connector.delete(self.db_connector.APPL_DB, table_key)
                     self.db_connector.hmset(self.db_connector.APPL_DB, table_key, parsed_update[interface])
                     logger.info("Repopulate for changed interface {} : {}".format(interface, parsed_update[interface]))
 
@@ -437,8 +435,7 @@ class LldpSyncDaemon(SonicSyncDaemon):
         # Delete LLDP_ENTRIES which are missing
         for interface in deleted:
             table_key = ':'.join([LldpSyncDaemon.LLDP_ENTRY_TABLE, interface])
-            if self.db_connector.exists(self.db_connector.APPL_DB, table_key):
-                self.db_connector.delete(self.db_connector.APPL_DB, table_key)
+            self.db_connector.delete(self.db_connector.APPL_DB, table_key)
             logger.info("Delete table_key: {}".format(table_key))
         # Repopulate LLDP_ENTRY_TABLE by adding new elements
         for interface in new:

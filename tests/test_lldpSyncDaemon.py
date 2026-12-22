@@ -382,6 +382,22 @@ class TestLldpSyncDaemon(TestCase):
 
         self.assertEqual(db.get_all(db.APPL_DB, table_key), expected_eth0)
 
+    def test_changed_and_deleted_interfaces_after_flush(self):
+        """Repopulate changed neighbors and forget removed ones without probing before DEL."""
+        db = self.daemon.db_connector
+        self.daemon.sync({'eth0': {'lldp_rem_port_desc': 'old'}, 'Ethernet0': {'lldp_rem_port_desc': 'gone'}})
+        for interface in ('eth0', 'Ethernet0'):
+            db.delete(db.APPL_DB, TABLE_PREFIX + interface)
+
+        updated = {'lldp_rem_port_desc': 'new'}
+        with mock.patch.object(db, 'exists', wraps=db.exists) as exists:
+            self.daemon.sync({'eth0': updated})
+            exists.assert_not_called()
+
+        self.assertEqual(db.get_all(db.APPL_DB, TABLE_PREFIX + 'eth0'), updated)
+        self.assertFalse(db.exists(db.APPL_DB, TABLE_PREFIX + 'Ethernet0'))
+        self.assertNotIn('Ethernet0', self.daemon.interfaces_cache)
+
     def test_interface_repopulates_missing_db_entry_when_unchanged(self):
         """
         Test that an unchanged interface entry is restored when missing from APPL_DB
