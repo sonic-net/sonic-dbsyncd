@@ -409,19 +409,18 @@ class LldpSyncDaemon(SonicSyncDaemon):
                 self.db_connector.hmset(self.db_connector.APPL_DB, table_key, parsed_update[interface])
                 logger.info("Force repopulate the changed interface {} : {}".format(interface, parsed_update[interface]))
         else:
-            # For changed elements, if only lldp_rem_time_mark changed and the entry still exists in DB,
-            # update its value; otherwise delete (when present) and repopulate all fields.
+            # If only lldp_rem_time_mark changed, rewrite the full entry in place so that a flushed or
+            # partial entry is restored; otherwise delete (when present) and repopulate all fields.
             for interface in changed:
                 if re.match(SONIC_ETHERNET_RE_PATTERN, interface) is None:
                     logger.warning("Ignoring interface '{}'".format(interface))
                     continue
                 table_key = ':'.join([LldpSyncDaemon.LLDP_ENTRY_TABLE, interface])
-                entry_exists = self.db_connector.exists(self.db_connector.APPL_DB, table_key)
-                if entry_exists and self.is_only_time_mark_modified(self.interfaces_cache[interface], parsed_update[interface]):
-                    self.db_connector.set(self.db_connector.APPL_DB, table_key, 'lldp_rem_time_mark', parsed_update[interface]['lldp_rem_time_mark'], blocking=True)
-                    logger.debug("Only sync'd interface {} lldp_rem_time_mark: {}".format(interface, parsed_update[interface]['lldp_rem_time_mark']))
+                if self.is_only_time_mark_modified(self.interfaces_cache[interface], parsed_update[interface]):
+                    self.db_connector.hmset(self.db_connector.APPL_DB, table_key, parsed_update[interface])
+                    logger.debug("Sync'd interface {} with new lldp_rem_time_mark: {}".format(interface, parsed_update[interface]['lldp_rem_time_mark']))
                 else:
-                    if entry_exists:
+                    if self.db_connector.exists(self.db_connector.APPL_DB, table_key):
                         self.db_connector.delete(self.db_connector.APPL_DB, table_key)
                     self.db_connector.hmset(self.db_connector.APPL_DB, table_key, parsed_update[interface])
                     logger.info("Repopulate for changed interface {} : {}".format(interface, parsed_update[interface]))

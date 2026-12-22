@@ -361,6 +361,27 @@ class TestLldpSyncDaemon(TestCase):
             expected_eth0
         )
 
+    def test_interface_restores_partial_db_entry_when_only_time_mark_changes(self):
+        """
+        Test that an entry holding only lldp_rem_time_mark gets its other fields back
+        on the next sync.
+        """
+        self.daemon.sync(self.daemon.parse_update(json.loads(json.dumps(self._json_short))))
+
+        db = self.daemon.db_connector
+        table_key = TABLE_PREFIX + 'eth0'
+        db.delete(db.APPL_DB, table_key)
+        db.set(db.APPL_DB, table_key, 'lldp_rem_time_mark', '1')
+
+        mgmt_doc_next = json.loads(json.dumps(self._json_short))
+        mgmt_doc_next['lldp']['interface']['eth0']['age'] = '0 day, 20:51:55'
+        parsed_next = self.daemon.parse_update(mgmt_doc_next)
+        expected_eth0 = parsed_next['eth0'].copy()
+
+        self.daemon.sync(parsed_next)
+
+        self.assertEqual(db.get_all(db.APPL_DB, table_key), expected_eth0)
+
     def test_interface_repopulates_missing_db_entry_when_unchanged(self):
         """
         Test that an unchanged interface entry is restored when missing from APPL_DB
