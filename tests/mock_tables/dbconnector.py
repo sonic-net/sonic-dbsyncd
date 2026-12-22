@@ -156,7 +156,8 @@ class MockConnector(object):
             self.data[key][field] = value
 
     def delete(self, db_id, key):
-        del self.data[key]
+        # Redis DEL ignores missing keys, including those lost in an APPL_DB flush.
+        self.data.pop(key, None)
 
 
 DBInterface._subscribe_keyspace_notification = _subscribe_keyspace_notification

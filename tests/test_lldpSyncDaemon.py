@@ -335,3 +335,90 @@ class TestLldpSyncDaemon(TestCase):
             self.assertEqual(len(chassis_deletes), 0)
             self.assertEqual(written_chassis, initial_cache)
             self.assertEqual(self.daemon.chassis_cache, initial_cache)
+
+    def test_interface_repopulates_missing_db_entry_when_only_time_mark_changes(self):
+        """
+        Test that a flushed LLDP_ENTRY_TABLE key is fully repopulated via hmset
+        even when only lldp_rem_time_mark changed against the in-memory cache.
+        """
+        mgmt_doc = json.loads(json.dumps(self._json_short))
+        parsed_initial = self.daemon.parse_update(mgmt_doc)
+        self.daemon.sync(parsed_initial)
+
+        table_key = TABLE_PREFIX + 'eth0'
+        self.daemon.db_connector.delete(self.daemon.db_connector.APPL_DB, table_key)
+        self.assertFalse(self.daemon.db_connector.exists(self.daemon.db_connector.APPL_DB, table_key))
+
+        mgmt_doc_next = json.loads(json.dumps(self._json_short))
+        mgmt_doc_next['lldp']['interface']['eth0']['age'] = '0 day, 20:51:55'
+        parsed_next = self.daemon.parse_update(mgmt_doc_next)
+        expected_eth0 = parsed_next['eth0'].copy()
+
+        self.daemon.sync(parsed_next)
+
+        self.assertEqual(
+            self.daemon.db_connector.get_all(self.daemon.db_connector.APPL_DB, table_key),
+            expected_eth0
+        )
+
+    def test_interface_restores_partial_db_entry_when_only_time_mark_changes(self):
+        """
+        Test that an entry holding only lldp_rem_time_mark gets its other fields back
+        on the next sync.
+        """
+        self.daemon.sync(self.daemon.parse_update(json.loads(json.dumps(self._json_short))))
+
+        db = self.daemon.db_connector
+        table_key = TABLE_PREFIX + 'eth0'
+        db.delete(db.APPL_DB, table_key)
+        db.set(db.APPL_DB, table_key, 'lldp_rem_time_mark', '1')
+
+        mgmt_doc_next = json.loads(json.dumps(self._json_short))
+        mgmt_doc_next['lldp']['interface']['eth0']['age'] = '0 day, 20:51:55'
+        parsed_next = self.daemon.parse_update(mgmt_doc_next)
+        expected_eth0 = parsed_next['eth0'].copy()
+
+        self.daemon.sync(parsed_next)
+
+        self.assertEqual(db.get_all(db.APPL_DB, table_key), expected_eth0)
+
+    def test_changed_and_deleted_interfaces_after_flush(self):
+        """Repopulate changed neighbors and forget removed ones without probing before DEL."""
+        db = self.daemon.db_connector
+        self.daemon.sync({'eth0': {'lldp_rem_port_desc': 'old'}, 'Ethernet0': {'lldp_rem_port_desc': 'gone'}})
+        for interface in ('eth0', 'Ethernet0'):
+            db.delete(db.APPL_DB, TABLE_PREFIX + interface)
+
+        updated = {'lldp_rem_port_desc': 'new'}
+        with mock.patch.object(db, 'exists', wraps=db.exists) as exists:
+            self.daemon.sync({'eth0': updated})
+            exists.assert_not_called()
+
+        self.assertEqual(db.get_all(db.APPL_DB, TABLE_PREFIX + 'eth0'), updated)
+        self.assertFalse(db.exists(db.APPL_DB, TABLE_PREFIX + 'Ethernet0'))
+        self.assertNotIn('Ethernet0', self.daemon.interfaces_cache)
+
+    def test_interface_repopulates_missing_db_entry_when_unchanged(self):
+        """
+        Test that an unchanged interface entry is restored when missing from APPL_DB
+        and skipped on subsequent unchanged syncs once present.
+        """
+        parsed_initial = self.daemon.parse_update(json.loads(json.dumps(self._json_short)))
+        expected_eth0 = parsed_initial['eth0'].copy()
+        self.daemon.sync(parsed_initial)
+
+        table_key = TABLE_PREFIX + 'eth0'
+        self.daemon.db_connector.delete(self.daemon.db_connector.APPL_DB, table_key)
+
+        parsed_same = self.daemon.parse_update(json.loads(json.dumps(self._json_short)))
+        self.daemon.sync(parsed_same)
+
+        self.assertEqual(
+            self.daemon.db_connector.get_all(self.daemon.db_connector.APPL_DB, table_key),
+            expected_eth0
+        )
+
+        parsed_same_again = self.daemon.parse_update(json.loads(json.dumps(self._json_short)))
+        with mock.patch.object(self.daemon.db_connector, 'hmset') as mock_hmset:
+            self.daemon.sync(parsed_same_again)
+            self.assertEqual(mock_hmset.call_count, 0)
